@@ -1,0 +1,71 @@
+[project]
+name = "cciwr-mcp"
+version = "0.1.2"
+description = "MCP server for querying the CCIWR multi-model ensemble of climate change impacts on water resources"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [
+    { name = "Guillaume Attard", email = "gui.attard@gmail.com" }
+]
+requires-python = ">=3.12"
+keywords = [
+    "mcp",
+    "model-context-protocol",
+    "climate-change",
+    "hydrology",
+    "water-resources",
+    "groundwater-recharge",
+    "runoff",
+    "evapotranspiration",
+    "isimip",
+    "ensemble",
+    "uncertainty",
+    "zarr",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering",
+    "Topic :: Scientific/Engineering :: Atmospheric Science",
+    "Topic :: Scientific/Engineering :: Hydrology",
+    "Topic :: Scientific/Engineering :: GIS",
+]
+dependencies = [
+    "matplotlib>=3.11.2",
+    "mcp>=2.3.0",
+    "numpy>=2.5.5",
+    "pydantic>=2.14.4",
+    "s3fs>=2026.9.0",
+    "xarray>=2026.12.0",
+    "zarr>=3",
+]
+
+[project.urls]
+Homepage = "https://github.com/guiattard/cciwr-mcp"
+Repository = "https://github.com/guiattard/cciwr-mcp"
+Issues = "https://github.com/guiattard/cciwr-mcp/issues"
+Dataset = "https://source.coop/earthblox/cciwr"
+Paper = "https://doi.org/10.5194/gc-9-473-2026"
+
+[project.scripts]
+cciwr-mcp = "cciwr_mcp.server:main"
+
+[build-system]
+requires = ["uv_build>=0.11.16,<0.12.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+markers = ["network: reads the public CCIWR store (run with: pytest -m network)"]
+addopts = "-m 'not network'"

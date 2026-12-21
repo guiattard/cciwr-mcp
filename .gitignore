@@ -1,0 +1,14 @@
+# Python / uv
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Build output
+dist/
+
+# macOS
+.DS_Store
+
+# Local Claude Code settings (kept on disk, not published)
+.claude/settings.local.json
