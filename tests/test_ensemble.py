@@ -119,7 +119,7 @@ def test_insufficient_with_one_ghm():
 def test_two_ghm_rule_on_arrays():
     # The 2-GHM rule on its own, as cell_statistics applies it to maps: enough
     # members but a single GHM is not sufficient.
-    assert sufficient(np.array([10, 10, 7]), np.array([2, 1, 3]), "qtot").tolist() == [True, False, False]
+    assert sufficient(np.array([10, 10, 7]), np.array([2, 1, 3]), 15).tolist() == [True, False, False]
 
 
 @pytest.mark.parametrize(

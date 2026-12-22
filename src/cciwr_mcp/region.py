@@ -21,7 +21,7 @@ from cciwr_mcp.ensemble import (
     summarise_members,
     valid_member_mask,
 )
-from cciwr_mcp.point import QueryError
+from cciwr_mcp.point import QueryError, members_filter_line, select_members, store_members, with_members_filter
 
 
 def validate(
@@ -56,15 +56,18 @@ def validate(
 def region_projection(
     south: float, north: float, west: float, east: float, variable: str,
     season: str = "yearly", threshold_percent: float | None = None,
-    combos: list[tuple[str, int]] | None = None,
+    combos: list[tuple[str, int]] | None = None, ghms=None, gcms=None,
 ) -> tuple[dict, dict]:
     """Read the box and summarise it. Returns (result, maps): result is
     JSON-serialisable; maps holds the per-cell arrays for drawing."""
     validate(south, north, west, east, variable, season, threshold_percent)
-    future, baseline = store.read_region(variable, season, south, north, west, east, combos=combos)
+    subset = select_members(variable, ghms, gcms)
+    future, baseline = store.read_region(
+        variable, season, south, north, west, east, combos=combos, **store_members(subset)
+    )
     query = dict(south=south, north=north, west=west, east=east, variable=variable,
                  season=season, threshold_percent=threshold_percent)
-    return summarise_region(future, baseline, variable, season, threshold_percent, query, combos)
+    return summarise_region(future, baseline, variable, season, threshold_percent, query, combos, subset)
 
 
 def regional_members(future: np.ndarray, baseline: np.ndarray, weights: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -87,7 +90,10 @@ def regional_members(future: np.ndarray, baseline: np.ndarray, weights: np.ndarr
 def summarise_region(
     future: xr.DataArray, baseline: xr.DataArray, variable: str, season: str,
     threshold_percent: float | None, query: dict, combos: list[tuple[str, int]] | None = None,
+    subset: ds.MemberSubset | None = None,
 ) -> tuple[dict, dict]:
+    """The arrays hold the members of subset (default: the full ensemble)."""
+    subset = subset or ds.member_subset(variable)
     ghms = [str(g) for g in future["ghm"].values]
     gcms = [str(g) for g in future["gcm"].values]
     lat, lon = future["lat"].values, future["lon"].values
@@ -116,11 +122,11 @@ def summarise_region(
         fut = future.sel(ssp=ssp, horizon=horizon).transpose("ghm", "gcm", "lat", "lon").values
         with np.errstate(invalid="ignore", divide="ignore"):
             cell_change = fut / base - 1  # identical to the stored RC
-        cells = cell_statistics(cell_change, base, ghms, variable, season, threshold_percent)
+        cells = cell_statistics(cell_change, base, ghms, variable, season, threshold_percent, subset.min_ghms)
         maps[(ssp, horizon)] = cells
 
         reg_change, reg_base = regional_members(fut, base, weights)
-        regional = summarise_members(reg_change, reg_base, ghms, gcms, variable, season)
+        regional = summarise_members(reg_change, reg_base, ghms, gcms, variable, season, subset.min_ghms)
 
         robust_dec = np.nan_to_num(cells["share_decrease"]) >= ds.ROBUST_AGREEMENT
         robust_inc = np.nan_to_num(cells["share_increase"]) >= ds.ROBUST_AGREEMENT
@@ -196,7 +202,7 @@ def summarise_region(
         "citation": ds.CITATION,
     }
     maps["grid"] = {"lat": lat, "lon": lon, "land": land}
-    return result, maps
+    return with_members_filter(result, subset), maps
 
 
 def _provides_any(ghms: list[str], variable: str) -> np.ndarray:
@@ -218,6 +224,7 @@ def to_markdown(result: dict) -> str:
     q, base, rule = result["query"], result["baseline"], result["threshold_rule"]
     lines = [
         f"### {result['variable']['description']} ({q['variable']}, {q['season']}), region {box_label(q)}",
+        *members_filter_line(result),
         f"{result['region']['n_land_cells']} land cells of 0.5°.",
     ]
     if q["season"] != "yearly":

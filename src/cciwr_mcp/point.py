@@ -23,16 +23,45 @@ def validate(lat: float, lon: float, variable: str, season: str) -> None:
         raise QueryError(f"Longitude {lon} is outside [-180, 180].")
 
 
-def point_projection(lat: float, lon: float, variable: str, season: str = "yearly") -> dict:
+def select_members(variable: str, ghms=None, gcms=None) -> ds.MemberSubset:
+    """The member subset of a query (None: all), or a QueryError saying why there is none."""
+    for kind, names, valid in (("hydrological model", ghms, ds.GHMS), ("climate model", gcms, ds.GCMS)):
+        if names is None:
+            continue
+        if not names:
+            raise QueryError(f"Empty list of {kind}s: leave it out to use them all.")
+        unknown = [n for n in names if n not in valid]
+        if unknown:
+            raise QueryError(f"Unknown {kind}(s) {', '.join(map(repr, unknown))}. Choose among: {', '.join(valid)}.")
+    subset = ds.member_subset(variable, ghms, gcms)
+    if reason := subset.empty_reason():
+        raise QueryError(reason)
+    return subset
+
+
+def store_members(subset: ds.MemberSubset) -> dict:
+    """What to ask the store for: nothing extra for the full ensemble."""
+    return dict(ghms=list(subset.ghms), gcms=list(subset.gcms)) if subset.filtered else {}
+
+
+def point_projection(
+    lat: float, lon: float, variable: str, season: str = "yearly", ghms=None, gcms=None,
+) -> dict:
     validate(lat, lon, variable, season)
-    change, baseline = store.read_point(variable, season, lat, lon)
-    return summarise_point(change, baseline, variable, season, query=(lat, lon))
+    subset = select_members(variable, ghms, gcms)
+    change, baseline = store.read_point(variable, season, lat, lon, **store_members(subset))
+    return summarise_point(change, baseline, variable, season, query=(lat, lon), subset=subset)
 
 
 def summarise_point(
-    change: xr.DataArray, baseline: xr.DataArray, variable: str, season: str, query: tuple[float, float]
+    change: xr.DataArray, baseline: xr.DataArray, variable: str, season: str, query: tuple[float, float],
+    subset: ds.MemberSubset | None = None,
 ) -> dict:
-    """Build the result from already-loaded arrays (kept separate for testing)."""
+    """Build the result from already-loaded arrays (kept separate for testing).
+
+    The arrays hold the members of subset (default: the full ensemble).
+    """
+    subset = subset or ds.member_subset(variable)
     ghms = [str(g) for g in change["ghm"].values]
     gcms = [str(g) for g in change["gcm"].values]
     cell = {"lat": float(change["lat"]), "lon": float(change["lon"]), "resolution_deg": ds.GRID_RESOLUTION_DEG}
@@ -50,7 +79,7 @@ def summarise_point(
     for ssp in ds.SSPS:
         for horizon in ds.HORIZONS:
             values = change.sel(ssp=ssp, horizon=horizon).transpose("ghm", "gcm").values
-            summary = summarise_members(values, base, ghms, gcms, variable, season)
+            summary = summarise_members(values, base, ghms, gcms, variable, season, subset.min_ghms)
             results.append(
                 {
                     "ssp": ssp,
@@ -61,7 +90,7 @@ def summarise_point(
                 }
             )
 
-    return {
+    result = {
         "query": {"lat": query[0], "lon": query[1], "variable": variable, "season": season},
         "cell": cell,
         "variable": {"name": variable, "description": ds.VARIABLES[variable]},
@@ -88,12 +117,34 @@ def summarise_point(
         "caveats": [*ds.VARIABLE_CAVEATS[variable], *ds.GENERAL_CAVEATS],
         "citation": ds.CITATION,
     }
+    return with_members_filter(result, subset)
+
+
+def with_members_filter(result: dict, subset: ds.MemberSubset) -> dict:
+    """Echo a member subset in the result. The full ensemble adds nothing, so
+    results without a filter are exactly those of earlier versions."""
+    if subset.filtered:
+        result["members_filter"] = subset.to_dict()
+        result["method"]["member_filter"] = (
+            "Possible members, the half-of-possible-members rule and the agreement are relative to "
+            f"the subset. The {ds.MIN_GHMS}-hydrological-model rule is waived only for a subset of "
+            f"one hydrological model; a subset needs at least {ds.MIN_RANGE_MEMBERS} possible "
+            "members for a range."
+        )
+        result["caveats"] = [*subset.caveats(), *result["caveats"]]
+    return result
+
+
+def members_filter_line(result: dict) -> list[str]:
+    """The markdown line stating the member subset, if any."""
+    return [f"**{result['members_filter']['label']}**"] if "members_filter" in result else []
 
 
 def to_markdown(result: dict) -> str:
     q, cell, base = result["query"], result["cell"], result["baseline"]
     lines = [
         f"### {result['variable']['description']} ({q['variable']}, {q['season']})",
+        *members_filter_line(result),
         f"Grid cell centred on {cell['lat']}, {cell['lon']} ({cell['resolution_deg']}° cell, "
         f"nearest to {q['lat']}, {q['lon']}).",
     ]

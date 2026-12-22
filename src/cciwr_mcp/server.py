@@ -55,6 +55,14 @@ the regional figure hides them.
 - A box is not a catchment: regional runoff is not river flow.
 Use point_chart or region_map only when the user wants a figure; read numbers from \
 their tables, not from the image.
+Restricting members (ghms, gcms):
+- Use the full ensemble, the default and the recommended choice, unless the user \
+explicitly asks for specific models (e.g. "WaterGAP only", "only GFDL and UKESM").
+- When you use a filter, say so in the answer, and say what uncertainty the subset \
+leaves out: with one hydrological model, hydrological-model uncertainty; with one climate \
+model, climate-model uncertainty. A subset's range is narrower because models are left \
+out, never because the projection is more certain.
+- If a requested model was dropped because it does not provide the variable, say so.
 Call dataset_info first if you need the variables, periods, rules or limits."""
 
 server = MCPServer(name="cciwr", instructions=INSTRUCTIONS)
@@ -90,6 +98,22 @@ Threshold = Annotated[
             "below it (negative) or at or above it (positive)."
         )
     ),
+]
+GhmName = Literal["cwatm", "jules-es-vn6p3", "miroc-integ-land", "watergap2-2e"]
+GcmName = Literal["gfdl-esm4", "ipsl-cm6a-lr", "mpi-esm1-2-hr", "mri-esm2-0", "ukesm1-0-ll"]
+Ghms = Annotated[
+    Annotated[list[GhmName], Field(min_length=1)] | None,
+    Field(
+        description=(
+            "Optional: use only these hydrological models, when the user explicitly asks for them. "
+            "Default: all (recommended). Models that do not provide the variable are dropped: "
+            "jules-es-vn6p3 has no recharge (qr); cwatm has no qtot or evap_total."
+        )
+    ),
+]
+Gcms = Annotated[
+    Annotated[list[GcmName], Field(min_length=1)] | None,
+    Field(description="Optional: use only these climate models, when the user explicitly asks for them. Default: all (recommended)."),
 ]
 Scenario = Annotated[
     Literal["ssp126", "ssp370", "ssp585"],
@@ -129,9 +153,9 @@ def _save(png: bytes, filename: str, what: str) -> str:
 USER_FACING = (QueryError, DataAccessError)
 
 
-def _query(lat: float, lon: float, variable: str, season: str) -> dict:
+def _query(lat: float, lon: float, variable: str, season: str, ghms=None, gcms=None) -> dict:
     try:
-        return compute_point(lat, lon, variable, season)
+        return compute_point(lat, lon, variable, season, ghms=ghms, gcms=gcms)
     except USER_FACING as exc:
         raise ToolError(str(exc)) from exc
 
@@ -141,6 +165,12 @@ def _region(**kwargs) -> tuple[dict, dict]:
         return region_projection(**kwargs)
     except USER_FACING as exc:
         raise ToolError(str(exc)) from exc
+
+
+def _members_suffix(variable: str, ghms, gcms) -> str:
+    """File-name suffix of a member subset ('' for the full ensemble), so figures
+    of different subsets do not overwrite each other."""
+    return ds.member_subset(variable, ghms, gcms).file_suffix()
 
 
 def _image(png: bytes) -> ImageContent:
@@ -157,7 +187,9 @@ def dataset_info() -> CallToolResult:
 
 
 @server.tool(title="Projected change at a location", annotations=READ_ONLY)
-def point_projection(lat: Lat, lon: Lon, variable: Variable, season: Season = "yearly") -> CallToolResult:
+def point_projection(
+    lat: Lat, lon: Lon, variable: Variable, season: Season = "yearly", ghms: Ghms = None, gcms: Gcms = None,
+) -> CallToolResult:
     """Projected change of a water-resource variable at the 0.5° grid cell nearest
     to a location, for every scenario (SSP1-2.6, SSP3-7.0, SSP5-8.5) and period
     (2016-2045, 2041-2070, 2071-2100).
@@ -167,13 +199,16 @@ def point_projection(lat: Lat, lon: Lon, variable: Variable, season: Season = "y
     a decrease or increase. Also returns the 1985-2014 baseline in mm, the caveats
     and the citation. Members with a near-zero baseline are excluded; when too few
     remain, no percentiles are given and insufficient_members is true.
+    ghms / gcms restrict the ensemble to chosen models (default: all).
     """
-    result = _query(lat, lon, variable, season)
+    result = _query(lat, lon, variable, season, ghms, gcms)
     return CallToolResult(content=[TextContent(type="text", text=to_markdown(result))], structured_content=result)
 
 
 @server.tool(title="Chart of projected change at a location", annotations=WRITES_FILE)
-def point_chart(lat: Lat, lon: Lon, variable: Variable, season: Season = "yearly") -> CallToolResult:
+def point_chart(
+    lat: Lat, lon: Lon, variable: Variable, season: Season = "yearly", ghms: Ghms = None, gcms: Gcms = None,
+) -> CallToolResult:
     """Percentile-box chart of the projected change at a location: one box per
     scenario and period (light box P10-P90, dark box P25-P75, line median), labelled with
     the share of members agreeing on the direction of change.
@@ -181,9 +216,9 @@ def point_chart(lat: Lat, lon: Lon, variable: Variable, season: Season = "yearly
     Returns the image, the path of the saved PNG file, and the same table as
     point_projection (use it for exact numbers). Use when the user asks for a
     figure; otherwise point_projection is enough. No chart is drawn when no
-    scenario or period has enough valid members.
+    scenario or period has enough valid members. ghms / gcms as in point_projection.
     """
-    result = _query(lat, lon, variable, season)
+    result = _query(lat, lon, variable, season, ghms, gcms)
     table = to_markdown(result)
     try:
         png = percentile_box_png(result)
@@ -191,14 +226,15 @@ def point_chart(lat: Lat, lon: Lon, variable: Variable, season: Season = "yearly
         return CallToolResult(content=[TextContent(type="text", text=f"{exc}\n\n{table}")])
 
     cell = result["cell"]
-    saved = _save(png, f"cciwr_{variable}_{season}_{cell['lat']}_{cell['lon']}.png", "Chart")
+    suffix = _members_suffix(variable, ghms, gcms)
+    saved = _save(png, f"cciwr_{variable}_{season}_{cell['lat']}_{cell['lon']}{suffix}.png", "Chart")
     return CallToolResult(content=[_image(png), TextContent(type="text", text=f"{saved}\n\n{table}")])
 
 
 @server.tool(title="Projected change over a region", annotations=READ_ONLY)
 def region_summary(
     south: South, north: North, west: West, east: East, variable: Variable,
-    season: Season = "yearly", threshold_percent: Threshold = None,
+    season: Season = "yearly", threshold_percent: Threshold = None, ghms: Ghms = None, gcms: Gcms = None,
 ) -> CallToolResult:
     """Projected change over a latitude/longitude box, for every scenario and period.
     The box needs south < north and west < east, spans at most 50° of latitude and
@@ -210,11 +246,11 @@ def region_summary(
     decrease, on an increase, on neither, or where cells have too few members.
     With threshold_percent (e.g. -20), also the share of land area where at least
     80% of members go beyond it. Returns no per-cell values: use region_map for the
-    spatial pattern.
+    spatial pattern. ghms / gcms restrict the ensemble to chosen models (default: all).
     """
     result, _ = _region(
         south=south, north=north, west=west, east=east, variable=variable,
-        season=season, threshold_percent=threshold_percent,
+        season=season, threshold_percent=threshold_percent, ghms=ghms, gcms=gcms,
     )
     return CallToolResult(
         content=[TextContent(type="text", text=region_markdown(result))], structured_content=result
@@ -225,6 +261,7 @@ def region_summary(
 def region_map(
     south: South, north: North, west: West, east: East, variable: Variable,
     ssp: Scenario, horizon: Horizon, season: Season = "yearly", threshold_percent: Threshold = None,
+    ghms: Ghms = None, gcms: Gcms = None,
 ) -> CallToolResult:
     """Map of one scenario and period over a latitude/longitude box: median change
     per 0.5° cell, hatched where fewer than 80% of members agree on the direction,
@@ -234,14 +271,15 @@ def region_map(
 
     Returns the image, the path of the saved PNG file, and the region_summary table
     for that scenario and period (use it for exact numbers). Use when the user asks
-    for a map.
+    for a map. ghms / gcms as in region_summary.
     """
     result, maps = _region(
         south=south, north=north, west=west, east=east, variable=variable,
-        season=season, threshold_percent=threshold_percent, combos=[(ssp, horizon)],
+        season=season, threshold_percent=threshold_percent, combos=[(ssp, horizon)], ghms=ghms, gcms=gcms,
     )
     png = consensus_map_png(result, maps)
     suffix = "" if threshold_percent is None else f"_t{threshold_percent:+g}"
+    suffix += _members_suffix(variable, ghms, gcms)
     filename = f"cciwr_region_{variable}_{season}_{ssp}_{horizon}_{south:g}_{north:g}_{west:g}_{east:g}{suffix}.png"
     saved = _save(png, filename, "Map")
     return CallToolResult(

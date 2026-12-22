@@ -3,6 +3,11 @@
 Arrays have the members on their first two axes, (ghm, gcm, ...): a single cell
 is (ghm, gcm), a map is (ghm, gcm, lat, lon). Changes are fractions (-0.2 = -20 %).
 The same rules (masking, minimum ensemble, agreement) apply to cells and regions.
+
+The arrays hold the members the query uses: the full ensemble, or a subset the
+user chose. The possible members are counted from them (GHMs that provide the
+variable x GCMs), so every rule applies relative to the subset. min_ghms is 2,
+or 1 when the user restricted the query to a single GHM.
 """
 
 import warnings
@@ -33,9 +38,14 @@ def valid_member_mask(
     return _provides(ghms, variable, baseline.ndim) & above & np.isfinite(baseline) & np.isfinite(change)
 
 
-def sufficient(n_valid, n_ghms, variable: str):
+def n_possible(ghms: list[str], n_gcms: int, variable: str) -> int:
+    """Members that can exist: GHMs present that provide the variable x GCMs present."""
+    return sum(g in ds.possible_ghms(variable) for g in ghms) * n_gcms
+
+
+def sufficient(n_valid, n_ghms, n_possible: int, min_ghms: int = ds.MIN_GHMS):
     """Minimum ensemble rule; works on scalars and arrays."""
-    return (n_valid >= ds.min_members(variable)) & (n_ghms >= ds.MIN_GHMS)
+    return (n_possible >= ds.MIN_RANGE_MEMBERS) & (n_valid >= ds.half(n_possible)) & (n_ghms >= min_ghms)
 
 
 def summarise_members(
@@ -45,32 +55,38 @@ def summarise_members(
     gcms: list[str],
     variable: str,
     season: str,
+    min_ghms: int = ds.MIN_GHMS,
 ) -> dict:
     """Summarise one (ssp, horizon) at one cell, or for one region.
 
     change, baseline: arrays of shape (len(ghms), len(gcms)); change is a fraction.
     """
     valid = valid_member_mask(change, baseline, ghms, variable, season)
-    n_possible = ds.n_possible(variable)
+    possible = n_possible(ghms, len(gcms), variable)
     n_valid = int(valid.sum())
     per_ghm = {g: int(valid[i].sum()) for i, g in enumerate(ghms) if g in ds.possible_ghms(variable)}
     n_ghms = sum(1 for n in per_ghm.values() if n > 0)
 
     result = {
         "n_valid": n_valid,
-        "n_possible": n_possible,
+        "n_possible": possible,
         "members_per_ghm": per_ghm,
-        "insufficient_members": not sufficient(n_valid, n_ghms, variable),
+        "insufficient_members": not sufficient(n_valid, n_ghms, possible, min_ghms),
     }
     values_pct = change[valid] * 100
 
     if result["insufficient_members"]:
         # Too few members for a meaningful spread: give the raw members instead.
         reasons = []
-        if n_valid < ds.min_members(variable):
-            reasons.append(f"{n_valid} valid members, at least {ds.min_members(variable)} of {n_possible} required")
-        if n_ghms < ds.MIN_GHMS:
-            reasons.append(f"{n_ghms} hydrological model(s), at least {ds.MIN_GHMS} required")
+        if possible < ds.MIN_RANGE_MEMBERS:
+            reasons.append(
+                f"a subset of {possible} possible members is too small for a range "
+                f"(at least {ds.MIN_RANGE_MEMBERS} required)"
+            )
+        if n_valid < ds.half(possible):
+            reasons.append(f"{n_valid} valid members, at least {ds.half(possible)} of {possible} required")
+        if n_ghms < min_ghms:
+            reasons.append(f"{n_ghms} hydrological model(s), at least {min_ghms} required")
         result["reason"] = "; ".join(reasons)
         result["member_values"] = [
             {"ghm": ghms[i], "gcm": gcms[j], "change_percent": _round1(change[i, j] * 100)}
@@ -122,6 +138,7 @@ def cell_statistics(
     variable: str,
     season: str,
     threshold_percent: float | None = None,
+    min_ghms: int = ds.MIN_GHMS,
 ) -> dict[str, np.ndarray]:
     """Per-cell statistics for a map, vectorised over the trailing (lat, lon) axes.
 
@@ -131,7 +148,7 @@ def cell_statistics(
     valid = valid_member_mask(change, baseline, ghms, variable, season)
     n_valid = valid.sum(axis=(0, 1))
     n_ghms = valid.any(axis=1).sum(axis=0)
-    ok = sufficient(n_valid, n_ghms, variable)
+    ok = sufficient(n_valid, n_ghms, n_possible(ghms, change.shape[1], variable), min_ghms)
 
     pct = np.where(valid, change * 100, np.nan)
     with np.errstate(invalid="ignore", divide="ignore"), warnings.catch_warnings():

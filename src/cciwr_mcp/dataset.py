@@ -5,6 +5,7 @@ in one place.
 """
 
 import math
+from dataclasses import dataclass, field
 
 ZARR_PATH = "s3://us-west-2.opendata.source.coop/earthblox/cciwr/data/cciwr.zarr"
 # Bound a stalled request instead of letting it hang for minutes. Two retry layers
@@ -64,6 +65,15 @@ MIN_BASELINE_MM = {"yearly": 5.0, "seasonal": 1.0}
 # Minimum ensemble: at least half of the possible members AND at least this many
 # hydrological models. Below that, no percentiles are computed.
 MIN_GHMS = 2
+
+# A member subset chosen by the user needs at least this many possible members
+# for a range: percentiles of 1 to 4 values describe those values, not a spread.
+# The full ensemble (15) and one hydrological model with all climate models (5) pass.
+MIN_RANGE_MEMBERS = 5
+
+# Short names, for file names
+GHM_SHORT = {"cwatm": "cwatm", "jules-es-vn6p3": "jules", "miroc-integ-land": "miroc", "watergap2-2e": "watergap"}
+GCM_SHORT = {"gfdl-esm4": "gfdl", "ipsl-cm6a-lr": "ipsl", "mpi-esm1-2-hr": "mpi", "mri-esm2-0": "mri", "ukesm1-0-ll": "ukesm"}
 
 # Share of members that must agree on the direction of change to call it robust
 # (simple sign-agreement approach of the IPCC AR6 Atlas).
@@ -125,6 +135,26 @@ VARIABLE_CAVEATS = {
     "evap_total": (CWATM_EXCLUDED,),
 }
 
+# Why a model provides no member for a variable: said when a user asks for it.
+UNAVAILABLE_REASON = {
+    ("qr", "jules-es-vn6p3"): "JULES-ES-VN6P3 does not simulate groundwater recharge",
+    ("qtot", "cwatm"): f"CWatM runoff is excluded per ISIMIP caveat #34 ({ISIMIP_CAVEAT_34})",
+    ("evap_total", "cwatm"): f"CWatM evapotranspiration is excluded per ISIMIP caveat #34 ({ISIMIP_CAVEAT_34})",
+}
+
+SUBSET_CAVEAT = (
+    "Members restricted at the user's request: this is not the full ensemble. A subset's "
+    "range is narrower because it leaves models out, not because the projection is more certain."
+)
+SINGLE_GHM_CAVEAT = (
+    "One hydrological model: the spread covers climate-model uncertainty only, "
+    "not hydrological-model uncertainty."
+)
+SINGLE_GCM_CAVEAT = (
+    "One climate model: the spread covers hydrological-model uncertainty only, "
+    "not climate-model uncertainty."
+)
+
 
 SEASON_MONTHS = {"DJF": "December-February", "MAM": "March-May", "JJA": "June-August", "SON": "September-November"}
 NORTHERN_SEASON = {"DJF": "winter", "MAM": "spring", "JJA": "summer", "SON": "autumn"}
@@ -171,9 +201,123 @@ def n_possible(variable: str) -> int:
     return len(possible_ghms(variable)) * len(GCMS)
 
 
+def half(n: int) -> int:
+    """At least half of n possible members, rounded up: 8 of 15, 3 of 5."""
+    return math.ceil(n / 2)
+
+
 def min_members(variable: str) -> int:
     """At least half of the possible members (rounded up): 8 of 15."""
-    return math.ceil(n_possible(variable) / 2)
+    return half(n_possible(variable))
+
+
+@dataclass(frozen=True)
+class MemberSubset:
+    """The members a query uses: the full ensemble, or a subset the user chose.
+
+    ghms holds only the requested models that provide the variable; dropped_ghms
+    the requested ones that do not, with the reason. It can be empty: the caller
+    then refuses the query (see empty_reason).
+    """
+
+    variable: str
+    ghms: tuple[str, ...]
+    gcms: tuple[str, ...]
+    ghms_requested: bool = False  # the user restricted the hydrological models
+    dropped_ghms: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def filtered(self) -> bool:
+        """False when the subset is the full ensemble, however it was asked for."""
+        return self.ghms != possible_ghms(self.variable) or self.gcms != GCMS
+
+    @property
+    def n_possible(self) -> int:
+        return len(self.ghms) * len(self.gcms)
+
+    @property
+    def single_ghm(self) -> bool:
+        return self.filtered and len(self.ghms) == 1
+
+    @property
+    def single_gcm(self) -> bool:
+        return self.filtered and len(self.gcms) == 1
+
+    @property
+    def min_ghms(self) -> int:
+        """The 2-GHM rule is waived only when the user restricted to one GHM."""
+        return 1 if self.ghms_requested and self.single_ghm else MIN_GHMS
+
+    def empty_reason(self) -> str | None:
+        if self.ghms:
+            return None
+        why = "; ".join(f"{g}: {r}" for g, r in self.dropped_ghms.items())
+        return (
+            f"No member left for {self.variable}: {why}. Hydrological models that provide "
+            f"{self.variable}: {', '.join(possible_ghms(self.variable))}."
+        )
+
+    def caveats(self) -> list[str]:
+        if not self.filtered:
+            return []
+        return [
+            SUBSET_CAVEAT,
+            *([SINGLE_GHM_CAVEAT] if self.single_ghm else []),
+            *([SINGLE_GCM_CAVEAT] if self.single_gcm else []),
+        ]
+
+    def label(self) -> str:
+        """One sentence for markdown, chart and map headers."""
+        def which(chosen, every, kind):
+            if chosen == every:
+                return f"all {len(every)} {kind}s"
+            return f"{kind}{'s' if len(chosen) > 1 else ''} {', '.join(chosen)}"
+
+        text = (
+            f"Members restricted to {which(self.ghms, possible_ghms(self.variable), 'hydrological model')} "
+            f"and {which(self.gcms, GCMS, 'climate model')}: {self.n_possible} possible members, "
+            f"not the full ensemble of {n_possible(self.variable)}."
+        )
+        if self.dropped_ghms:
+            text += " Dropped: " + "; ".join(f"{g} ({r})" for g, r in self.dropped_ghms.items()) + "."
+        return text
+
+    def file_suffix(self) -> str:
+        """'' for the full ensemble, else e.g. '_watergap' or '_watergap_gfdl+ukesm'."""
+        if not self.filtered:
+            return ""
+        parts = []
+        if self.ghms != possible_ghms(self.variable):
+            parts.append("+".join(GHM_SHORT[g] for g in self.ghms))
+        if self.gcms != GCMS:
+            parts.append("+".join(GCM_SHORT[g] for g in self.gcms))
+        return "_" + "_".join(parts)
+
+    def to_dict(self) -> dict:
+        return {
+            "ghms": list(self.ghms),
+            "gcms": list(self.gcms),
+            "n_possible": self.n_possible,
+            "dropped_ghms": dict(self.dropped_ghms),
+            "single_ghm": self.single_ghm,
+            "single_gcm": self.single_gcm,
+            "label": self.label(),
+        }
+
+
+def member_subset(variable: str, ghms=None, gcms=None) -> MemberSubset:
+    """The members to use. None means all; names are put in dataset order,
+    duplicates removed, and models that do not provide the variable dropped."""
+    requested = set(ghms) if ghms is not None else set(GHMS)
+    possible = possible_ghms(variable)
+    return MemberSubset(
+        variable=variable,
+        ghms=tuple(g for g in possible if g in requested),
+        gcms=tuple(g for g in GCMS if gcms is None or g in set(gcms)),
+        ghms_requested=ghms is not None,
+        dropped_ghms={g: UNAVAILABLE_REASON[(variable, g)] for g in GHMS if g in requested and g not in possible}
+        if ghms is not None else {},
+    )
 
 
 def describe() -> dict:
@@ -239,6 +383,14 @@ def describe() -> dict:
             "regions": (
                 f"Boxes of up to {MAX_REGION_DEG[0]:g}° latitude x {MAX_REGION_DEG[1]:g}° longitude, "
                 "not crossing the 180° meridian. " + REGION_CAVEATS[0]
+            ),
+            "member_filter": (
+                "Optional ghms / gcms restrict an analysis to chosen models; the full ensemble is the "
+                "default and the recommended choice. Possible members are the chosen models that "
+                "provide the variable x the chosen climate models, and every rule applies relative "
+                f"to them. The {MIN_GHMS}-hydrological-model rule is waived only when the user chose a "
+                f"single hydrological model; a subset needs at least {MIN_RANGE_MEMBERS} possible "
+                "members for a range. Results say which members were used and what the subset leaves out."
             ),
         },
         "general_caveats": list(GENERAL_CAVEATS),

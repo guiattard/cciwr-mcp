@@ -7,6 +7,9 @@ could not be read rather than improvising an answer.
 Land mask: in the store, ocean cells are NaN for 'yearly' but 0.0 for the four
 seasons. Seasonal reads are therefore masked with the member's yearly baseline
 (finite = land), so the sea is never mistaken for land without water.
+
+Member subsets (ghms, gcms) are selected after the read: every chunk holds all
+20 members, so selecting earlier would not read less.
 """
 
 import logging
@@ -55,8 +58,16 @@ def _land_only(values: xr.DataArray, yearly_baseline: xr.DataArray) -> xr.DataAr
     return values.where(yearly_baseline.notnull())
 
 
-def read_point(variable: str, season: str, lat: float, lon: float) -> tuple[xr.DataArray, xr.DataArray]:
-    """All members at the nearest cell.
+def _members(arrays: tuple[xr.DataArray, ...], ghms, gcms) -> tuple[xr.DataArray, ...]:
+    """Keep only the requested members; None keeps all."""
+    selection = {k: list(v) for k, v in (("ghm", ghms), ("gcm", gcms)) if v is not None}
+    return tuple(a.sel(selection) for a in arrays) if selection else arrays
+
+
+def read_point(
+    variable: str, season: str, lat: float, lon: float, ghms=None, gcms=None,
+) -> tuple[xr.DataArray, xr.DataArray]:
+    """All members at the nearest cell, or those of ghms x gcms.
 
     Returns (change, baseline):
       change:   (ghm, gcm, ssp, horizon), relative change as a fraction
@@ -70,7 +81,7 @@ def read_point(variable: str, season: str, lat: float, lon: float) -> tuple[xr.D
         if season != "yearly":
             yearly = histo.sel(season="yearly").load()
             change, baseline = _land_only(change, yearly), _land_only(baseline, yearly)
-        return change, baseline
+        return _members((change, baseline), ghms, gcms)
     except PROGRAMMING_ERRORS:
         raise
     except Exception as exc:  # inputs are validated before: what fails here is I/O
@@ -79,9 +90,9 @@ def read_point(variable: str, season: str, lat: float, lon: float) -> tuple[xr.D
 
 def read_region(
     variable: str, season: str, south: float, north: float, west: float, east: float,
-    combos: list[tuple[str, int]] | None = None,
+    combos: list[tuple[str, int]] | None = None, ghms=None, gcms=None,
 ) -> tuple[xr.DataArray, xr.DataArray]:
-    """All members for the cells whose centre lies inside the box.
+    """All members (or those of ghms x gcms) for the cells whose centre lies inside the box.
 
     Returns (future, baseline) as absolute amounts in mm, because a regional
     change must be computed from totals, not from cell percentages:
@@ -102,7 +113,7 @@ def read_region(
         if season != "yearly":
             yearly = histo.sel(season="yearly").load()
             future, baseline = _land_only(future, yearly), _land_only(baseline, yearly)
-        return future, baseline
+        return _members((future, baseline), ghms, gcms)
     except PROGRAMMING_ERRORS:
         raise
     except Exception as exc:  # inputs are validated before: what fails here is I/O

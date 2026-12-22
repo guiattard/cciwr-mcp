@@ -14,6 +14,7 @@ Typical questions, once the server is connected to an assistant:
 - "Will summer runoff decrease around Casablanca under a high-emission scenario?"
 - "Over Morocco, where do most models agree that runoff falls by more than 20%?"
 - "Show me a chart of evapotranspiration change at 12.5°N, 1.5°W."
+- "Using WaterGAP only, how does runoff change near Lyon?"
 
 The assistant picks the tool, gives coordinates, and reports the answer with its range, agreement and caveats.
 
@@ -30,6 +31,8 @@ The assistant picks the tool, gives coordinates, and reports the answer with its
 Variables: `qr` (diffuse groundwater recharge), `qtot` (total runoff), `evap_total` (actual evapotranspiration). Each has 15 members: 3 hydrological models × 5 climate models. JULES-ES-VN6P3 provides no recharge, and CWatM runoff and evapotranspiration are excluded because ISIMIP flags them as not to be used ([caveat #34](https://data.isimip.org/caveats/34/)).
 Seasons: `yearly`, or calendar months `DJF`, `MAM`, `JJA`, `SON`.
 Periods: 2016-2045, 2041-2070 and 2071-2100, each compared with 1985-2014.
+
+**Restricting to chosen models.** The four analysis tools accept optional `ghms` (hydrological models) and `gcms` (climate models) lists, for questions such as "WaterGAP only" or "only GFDL and UKESM forcings". The full ensemble remains the default and the recommended choice. A filtered result says which members it used, drops (and names) models that do not provide the variable, and states what uncertainty the subset leaves out: with one hydrological model, the spread covers climate-model uncertainty only. A subset needs at least 5 possible members for a range.
 
 Every result states the rules it applied (masking of near-zero baselines, minimum ensemble size, the 80% agreement threshold). The rules and the reasons behind them are explained in [docs/design-decisions.md](https://github.com/guiattard/cciwr-mcp/blob/main/docs/design-decisions.md).
 

@@ -239,3 +239,80 @@ async def test_stdio_transport():
     async with Client(params) as client:
         r = await client.call_tool("dataset_info", {})
     assert not r.is_error
+
+
+# --- Member subsets (ghms, gcms) ---------------------------------------------
+
+
+@pytest.fixture
+def selecting_store(monkeypatch):
+    """A fake store that, like the real one, returns only the requested members."""
+    def read_point(variable, season, lat, lon, ghms=None, gcms=None):
+        change, base = synthetic_cell(change=-0.2, baseline=100.0)
+        sel = {k: v for k, v in (("ghm", ghms), ("gcm", gcms)) if v is not None}
+        return change.sel(sel), base.sel(sel)
+
+    def read_region(*args, combos=None, ghms=None, gcms=None):
+        future, base = synthetic_region(np.full((4, 6), 80.0), np.full((4, 6), 100.0))
+        sel = {k: v for k, v in (("ghm", ghms), ("gcm", gcms)) if v is not None}
+        return future.sel(sel), base.sel(sel)
+
+    monkeypatch.setattr(store, "read_point", read_point)
+    monkeypatch.setattr(store, "read_region", read_region)
+
+
+async def test_member_filter_schemas():
+    async with Client(server) as client:
+        tools = {t.name: t for t in (await client.list_tools()).tools}
+    for name in ("point_projection", "point_chart", "region_summary", "region_map"):
+        props = tools[name].input_schema["properties"]
+        ghms, gcms = props["ghms"]["anyOf"][0], props["gcms"]["anyOf"][0]
+        assert ghms["items"]["enum"] == ["cwatm", "jules-es-vn6p3", "miroc-integ-land", "watergap2-2e"]
+        assert gcms["items"]["enum"] == ["gfdl-esm4", "ipsl-cm6a-lr", "mpi-esm1-2-hr", "mri-esm2-0", "ukesm1-0-ll"]
+        assert ghms["minItems"] == gcms["minItems"] == 1
+        assert props["ghms"]["default"] is None and "ghms" not in tools[name].input_schema["required"]
+    assert "ghms" not in tools["dataset_info"].input_schema.get("properties", {})
+
+
+async def test_instructions_on_member_filters():
+    async with Client(server) as client:
+        text = client.instructions.lower()
+    assert "unless the user explicitly asks for specific models" in text
+    assert "never because the projection is more certain" in text
+
+
+async def test_point_projection_with_a_filter(selecting_store):
+    async with Client(server) as client:
+        r = await client.call_tool(
+            "point_projection", {"lat": 45.76, "lon": 4.84, "variable": "qtot", "ghms": ["cwatm", "watergap2-2e"]}
+        )
+    assert not r.is_error
+    f = r.structured_content["members_filter"]
+    assert f["ghms"] == ["watergap2-2e"] and "cwatm" in f["dropped_ghms"] and f["single_ghm"] is True
+    assert r.structured_content["results"][0]["n_possible"] == 5
+    assert "**Members restricted to hydrological model watergap2-2e" in r.content[0].text
+
+
+async def test_nothing_left_reaches_model():
+    async with Client(server) as client:
+        r = await client.call_tool("point_projection", {"lat": 45.76, "lon": 4.84, "variable": "qr", "ghms": ["jules-es-vn6p3"]})
+    assert r.is_error
+    assert "does not simulate groundwater recharge" in r.content[0].text
+
+
+async def test_figures_of_subsets_get_their_own_files(selecting_store, tmp_path, monkeypatch):
+    monkeypatch.setenv("CCIWR_OUTPUT_DIR", str(tmp_path))
+    point = {"lat": 45.76, "lon": 4.84, "variable": "qtot"}
+    region = {**BOX, "ssp": "ssp585", "horizon": 2085}
+    async with Client(server) as client:
+        for args in (point, {**point, "ghms": ["watergap2-2e"]}, {**point, "gcms": ["ukesm1-0-ll", "gfdl-esm4", "mri-esm2-0"]}):
+            assert not (await client.call_tool("point_chart", args)).is_error
+        for args in (region, {**region, "ghms": ["watergap2-2e"], "gcms": ["gfdl-esm4", "ukesm1-0-ll", "mri-esm2-0"]}):
+            assert not (await client.call_tool("region_map", args)).is_error
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        "cciwr_qtot_yearly_45.75_4.75.png",
+        "cciwr_qtot_yearly_45.75_4.75_gfdl+mri+ukesm.png",
+        "cciwr_qtot_yearly_45.75_4.75_watergap.png",
+        "cciwr_region_qtot_yearly_ssp585_2085_40_42_0_3.png",
+        "cciwr_region_qtot_yearly_ssp585_2085_40_42_0_3_watergap_gfdl+mri+ukesm.png",
+    ]

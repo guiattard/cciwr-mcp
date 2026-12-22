@@ -6,6 +6,7 @@ worker threads the MCP SDK runs tools in.
 """
 
 import io
+import textwrap
 
 from matplotlib.figure import Figure
 from matplotlib.patches import Patch, Rectangle
@@ -52,6 +53,10 @@ def off_scale_labels(change_percent: dict) -> dict[int, str]:
     return labels
 
 
+BASE_HEIGHT = 5.4  # inches, for the full ensemble
+SUBSET_NOTES = (ds.SINGLE_GHM_CAVEAT, ds.SINGLE_GCM_CAVEAT)
+
+
 class NothingToPlot(ValueError):
     """No scenario/period has enough members: an empty chart would mislead."""
 
@@ -64,9 +69,25 @@ def percentile_box_png(result: dict) -> bytes:
             "No chart: no scenario or period has enough valid members at this location."
         )
     q, cell, base = result["query"], result["cell"], result["baseline"]
+    subset = result.get("members_filter")
 
-    fig = Figure(figsize=(9, 5.4), dpi=150)
-    ax = fig.add_axes((0.08, 0.2, 0.9, 0.555))
+    # Layout in inches from the top or the bottom edge. A member subset adds a
+    # header line and footer notes: the figure grows and nothing else moves, so
+    # charts of the full ensemble are drawn exactly as before.
+    subset_notes = [c for c in result["caveats"] if c in SUBSET_NOTES] if subset else []
+    subset_lines = textwrap.wrap(subset["label"], 120) if subset else []
+    extra_top = 0.2 * len(subset_lines)
+    extra_bottom = 0.15 * len(subset_notes)
+    height = BASE_HEIGHT + extra_top + extra_bottom
+
+    def from_top(inches: float) -> float:
+        return 1 - inches / height
+
+    def from_bottom(inches: float) -> float:
+        return (inches + extra_bottom) / height
+
+    fig = Figure(figsize=(9, height), dpi=150)
+    ax = fig.add_axes((0.08, from_bottom(0.2 * BASE_HEIGHT), 0.9, 0.555 * BASE_HEIGHT / height))
 
     # Fixed scale, so charts compare across places and variables. Marks beyond it
     # are clipped by the axes and their values written at the edge.
@@ -130,15 +151,16 @@ def percentile_box_png(result: dict) -> bytes:
         f"{result['variable']['description']} ({q['variable']}, {q['season']}), "
         f"grid cell {_coord(cell['lat'], 'N', 'S')}, {_coord(cell['lon'], 'E', 'W')}"
     )
-    fig.text(0.02, 0.955, title, fontsize=12, fontweight="bold", color=TEXT, va="top")
+    fig.text(0.02, from_top(0.045 * BASE_HEIGHT), title, fontsize=12, fontweight="bold", color=TEXT, va="top")
     n_min, n_max = min(r["n_valid"] for r in ok), max(r["n_valid"] for r in ok)
     n_range = f"{n_min}" if n_min == n_max else f"{n_min} to {n_max}"
     members = f"{n_range} of {ok[0]['n_possible']} members"
     season = "" if q["season"] == "yearly" else f"Season {q['season']}: {result['season_description']}. "
     baseline = f"Baseline 1985-2014: median {base['median']} {base['units']}." if base["n_members"] else ""
+    subset_line = "".join(f"\n{line}" for line in subset_lines)
     fig.text(
-        0.02, 0.905,
-        f"{season}{baseline}\nLight box: P10-P90, dark box: P25-P75, line: median, across {members}.",
+        0.02, from_top(0.095 * BASE_HEIGHT),
+        f"{season}{baseline}\nLight box: P10-P90, dark box: P25-P75, line: median, across {members}.{subset_line}",
         fontsize=8.5, color=MUTED, va="top", linespacing=1.5,
     )
     fig.legend(
@@ -146,7 +168,7 @@ def percentile_box_png(result: dict) -> bytes:
             Patch(facecolor=SCENARIO_COLOURS[s], alpha=0.6, edgecolor=SCENARIO_COLOURS[s], label=ds.SSP_LABELS[s])
             for s in ds.SSPS
         ],
-        loc="upper left", bbox_to_anchor=(0.015, 0.84), ncol=3, frameon=False,
+        loc="upper left", bbox_to_anchor=(0.015, from_top(0.16 * BASE_HEIGHT + extra_top)), ncol=3, frameon=False,
         fontsize=8.5, handlelength=1.2, columnspacing=1.6, labelcolor=TEXT,
     )
 
@@ -163,8 +185,9 @@ def percentile_box_png(result: dict) -> bytes:
         notes.append(
             f"Axis fixed at -{AXIS_LIMIT}% to +{AXIS_LIMIT}%: marks beyond it are cut off; their values are written at the edge."
         )
+    notes += subset_notes
     notes.append("Source: CCIWR (Earth Blox), Döll et al. 2026, Geosci. Commun., doi:10.5194/gc-9-473-2026")
-    fig.text(0.02, 0.105, "\n".join(notes), fontsize=7, color=MUTED, va="top", linespacing=1.5)
+    fig.text(0.02, from_bottom(0.105 * BASE_HEIGHT), "\n".join(notes), fontsize=7, color=MUTED, va="top", linespacing=1.5)
 
     buf = io.BytesIO()
     fig.savefig(buf, format="png", facecolor="white")

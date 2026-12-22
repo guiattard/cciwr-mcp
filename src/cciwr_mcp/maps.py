@@ -152,7 +152,9 @@ def consensus_map_png(result: dict, maps: dict) -> bytes:
     when = f"{row['scenario_label']}, {row['period']} vs 1985-2014."
     if q["season"] != "yearly":
         when += f" Season {q['season']}: {result['season_description']}."
-    subtitle = "\n".join(_wrap(line, FIG_WIDTH - 0.4, 8.5) for line in (when, regional))
+    subset = result.get("members_filter")
+    lines = (when, regional, subset["label"]) if subset else (when, regional)
+    subtitle = "\n".join(_wrap(line, FIG_WIDTH - 0.4, 8.5) for line in lines)
     title_h = 0.24 * (title.count("\n") + 1)
     subtitle_h = 0.2 * (subtitle.count("\n") + 1)
     header = 0.15 + title_h + 0.1 + subtitle_h + 0.25
@@ -161,6 +163,8 @@ def consensus_map_png(result: dict, maps: dict) -> bytes:
         "Members are hydrological x climate model combinations; shares and percentiles describe the ensemble, not probabilities.",
         "Source: CCIWR (Earth Blox), Döll et al. 2026, Geosci. Commun., doi:10.5194/gc-9-473-2026",
     ]
+    if subset:  # what the subset leaves out, before the source
+        notes[1:1] = [c for c in result["caveats"] if c in (ds.SINGLE_GHM_CAVEAT, ds.SINGLE_GCM_CAVEAT)]
     if stretch > 1.05:
         direction = "north-south" if ratio > true_ratio else "east-west"
         notes.insert(0, f"Not to scale: the map is stretched {stretch:.0f}x {direction} so that a narrow box stays readable.")

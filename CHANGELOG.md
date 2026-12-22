@@ -2,6 +2,22 @@
 
 All notable changes to cciwr-mcp are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [semantic versioning](https://semver.org/).
 
+## [0.2.0] - 2026-12-22
+
+### Added
+- Optional `ghms` and `gcms` parameters on `point_projection`, `point_chart`, `region_summary` and `region_map`, to restrict an analysis to chosen hydrological and climate models (for example "WaterGAP only", or "only GFDL and UKESM forcings"). The full ensemble remains the default.
+  - Possible members, the minimum ensemble and `members_per_ghm` are computed from the subset.
+  - A requested model that does not provide the variable is dropped and named, with the reason; a request that leaves no member is refused with an explanation.
+  - With a single hydrological model chosen by the user, the 2-hydrological-model rule is waived, and the result says the spread covers climate-model uncertainty only. A single climate model gets the mirror caveat.
+  - A subset needs at least 5 possible members for percentiles; below that, member values are listed.
+  - Filtered results carry `members_filter`, state the subset in the markdown and in chart and map headers, and save figures under file names with a subset suffix.
+- Server instructions: filter members only when the user explicitly asks for specific models, say so, and say what uncertainty the subset leaves out.
+- `dataset_info` describes the member-filter rules.
+- A regression test that compares full-ensemble results with reference outputs of 0.1.3.
+
+### Unchanged
+- Without `ghms` and `gcms`, results, markdown, file names and figures are identical to 0.1.3.
+
 ## [0.1.3] - 2026-12-22
 
 Fix for the CCIWR store v1.1 (2026-12-22), in which CWatM runoff and evapotranspiration are withdrawn.
@@ -44,6 +60,7 @@ First public release, under CC BY 4.0.
 - The ensemble rules of Döll et al. (2026): masking of near-zero baselines, minimum ensemble size, P10 to P90 ranges and 80% sign agreement.
 - Offline test suite on synthetic data, and network tests against the real store.
 
+[0.2.0]: https://pypi.org/project/cciwr-mcp/0.2.0/
 [0.1.3]: https://pypi.org/project/cciwr-mcp/0.1.3/
 [0.1.2]: https://pypi.org/project/cciwr-mcp/0.1.2/
 [0.1.1]: https://pypi.org/project/cciwr-mcp/0.1.1/

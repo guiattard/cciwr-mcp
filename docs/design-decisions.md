@@ -7,7 +7,7 @@ Contents:
 1. [Purpose and guiding principle](#1-purpose-and-guiding-principle)
 2. [Architecture](#2-architecture)
 3. [Reading the data](#3-reading-the-data)
-4. [Ensemble rules](#4-ensemble-rules)
+4. [Ensemble rules](#4-ensemble-rules) (4.6: restricting to chosen members)
 5. [Regions](#5-regions)
 6. [Seasons](#6-seasons)
 7. [What the tools return](#7-what-the-tools-return)
@@ -162,6 +162,31 @@ The results say that percentiles describe the ensemble spread, not probabilities
 
 The shares of members projecting a decrease and an increase are always reported as well, so "70% decrease" is not reduced to "no robust direction".
 
+### 4.6 Restricting the ensemble to chosen members
+
+**Decision.** `point_projection`, `point_chart`, `region_summary` and `region_map` take optional `ghms` and `gcms` lists, so that a user can ask, for example, "using WaterGAP only" or "only GFDL and UKESM forcings". Without them (the default) the full ensemble is used and every result is exactly what 0.1.3 returned. The rules:
+
+- **Possible members** are the requested GHMs that provide the variable × the requested GCMs. `n_possible`, the half-of-possible-members rule and `members_per_ghm` are computed from the subset. A request for every model is no filter.
+- **A requested GHM that does not provide the variable is dropped**, and the result says why (JULES for `qr`; CWatM for `qtot` and `evap_total`, ISIMIP caveat #34). If nothing is left, the query is refused with that reason and the list of models that do provide the variable.
+- **One GHM**: the 2-GHM rule (section 4.3) is waived only when the user explicitly restricted the query to one GHM, including when the others they named were dropped. Half of its members (3 of 5) are then enough for percentiles. The result is flagged `single_ghm` with the caveat "one hydrological model: the spread covers climate-model uncertainty only, not hydrological-model uncertainty". **One GCM** is flagged `single_gcm`, with the mirror caveat.
+- **A range needs at least 5 possible members.** Smaller subsets (for example GFDL only: 3 members) get no percentiles: the individual member values are listed, as for `insufficient_members`.
+- For subsets of two or more GHMs, every existing rule applies, relative to the subset.
+
+**Transparency.** A filtered result carries `members_filter` (models used, models dropped and why, `n_possible`, the two flags, and a one-line label), states the label under the markdown title and in chart and map headers, puts the subset caveats first, and adds a short suffix to the PNG file name (`_watergap`, `_gfdl+ukesm`, `_watergap_gfdl+ukesm`) so that figures of different subsets do not overwrite each other. Without a filter none of this appears, so default results, markdown, file names and figures are unchanged (figures byte for byte).
+
+**Why.**
+- Users ask about specific models: to compare with a study that used one model, or to see what one model chain says. Without the parameter, the assistant would have to compute statistics from member values itself, which the instructions forbid because the rules would be skipped.
+- The full ensemble stays the default and the recommended choice; the instructions tell the assistant to filter only when asked, to say so, and to say what the subset leaves out. A subset's range is narrower because models are left out, not because the projection is more certain: the caveat says so.
+- The 2-GHM rule protects users from a sizeable-looking ensemble that hides hydrological-model uncertainty. When the user chose one GHM, that uncertainty is left out knowingly, so the rule is waived and the caveat says what is missing.
+
+**Where.** `dataset.member_subset` works out the subset (pure); `point.select_members` refuses invalid ones; `store.py` selects the members after the read; `ensemble.py` counts possible members from the arrays it receives and takes the minimum number of GHMs as an argument, so it stays pure.
+
+**Rejected.**
+- *Selecting members before the read to save I/O:* every chunk holds all 20 members, so there is nothing to save.
+- *An "exclude" list next to the "include" list:* one form is enough; the assistant turns "without WaterGAP" into the list of the others.
+- *Waiving the 2-GHM rule for any small subset:* it would silently hide hydrological-model uncertainty whenever masking leaves one GHM in a subset of several.
+- *Percentiles of 1 to 4 values:* a "P10 to P90" of one member is that member.
+
 ## 5. Regions
 
 ### 5.1 Boxes, not polygons
@@ -230,7 +255,7 @@ A change equal to the threshold counts, with a tolerance of 0.001 percentage poi
 
 ### 7.3 Saved files
 
-**Decision.** Figures are also saved as PNG files in `~/cciwr-outputs` (or `$CCIWR_OUTPUT_DIR`). The path is absolute, and the file name is built from the query, so the same query overwrites the same file.
+**Decision.** Figures are also saved as PNG files in `~/cciwr-outputs` (or `$CCIWR_OUTPUT_DIR`). The path is absolute, and the file name is built from the query, so the same query overwrites the same file. A member subset adds a suffix (section 4.6), so figures of different subsets do not overwrite each other.
 
 **Why.**
 - Users want to reuse figures.
@@ -287,6 +312,7 @@ The server sends instructions that the client gives to the model. Each line resp
 | When `insufficient_members` is true, do not compute statistics yourself | The raw member values are there to inform, not to be summarised |
 | For regions: report opposite changes, the dominance of wet areas, a box is not a catchment | Section 5 |
 | Read numbers from the tables, not from the images | Section 7.2 |
+| Filter members only when the user asks for specific models; then say so, and say what uncertainty the subset leaves out | Section 4.6: a subset's narrower range is not lower uncertainty |
 
 In a test conversation, a question about the Rhône at Lyon checked the "runoff is not river discharge" caveat: the assistant explained that runoff generated in the cell is not the river's flow.
 
@@ -321,10 +347,12 @@ The instructions ask the assistant to mention the ones that matter for the quest
 
 ## 11. Testing
 
-- **Offline tests** (`uv run pytest`, about 105 tests, a few seconds) use small synthetic arrays with known answers. Examples: a regional change of totals versus an average of percentages, latitude weighting, opposite changes in one box, the masking and minimum-ensemble boundaries, JULES never counting for recharge, CWatM never counting for runoff or evapotranspiration, a change exactly at a threshold.
+- **Offline tests** (`uv run pytest`, about 160 tests, a few seconds) use small synthetic arrays with known answers. Examples: a regional change of totals versus an average of percentages, latitude weighting, opposite changes in one box, the masking and minimum-ensemble boundaries, JULES never counting for recharge, CWatM never counting for runoff or evapotranspiration, a change exactly at a threshold.
+- **Member subsets** (`test_members.py`): one test per rule of section 4.6, the echo in results, markdown, figures and file names.
+- **Regression against 0.1.3** (`test_golden.py`): `tests/golden/v0.1.3.json` holds the results, markdown and map arrays that the code of tag v0.1.3 produced on varied synthetic data (`tests/golden_cases.py`). Without a filter, later versions must reproduce them exactly. Do not regenerate the file to make the test pass.
 - **A fake store** (`test_store.py`) has the real layout and the real seasonal-ocean quirk. It is used to test `store.py` itself: the land mask, single-combination reads, and the error classification.
 - **Server tests** connect an MCP client in-process and check what a client sees: schemas, instructions, text versus JSON versus image, error messages, file saving and its failure. One test launches the real stdio process, to check that nothing but MCP messages goes to stdout.
-- **Network tests** (`uv run pytest -m network`) read the real store, so that a change in the data or in a library shows up. Lyon recharge, SSP5-8.5, 2071-2100: median −29.8%, 15 of 15 members, robust decrease. Lyon runoff (yearly and JJA) and evapotranspiration, Morocco runoff and evapotranspiration, and Iberian summer runoff, same scenario and period, all with 15 of 15 members (Morocco runoff: regional median −45.9%). Another network test checks that the members the store marks as excluded are those the code excludes.
+- **Network tests** (`uv run pytest -m network`) read the real store, so that a change in the data or in a library shows up. Lyon recharge, SSP5-8.5, 2071-2100: median −29.8%, 15 of 15 members, robust decrease. Lyon runoff (yearly and JJA) and evapotranspiration, Morocco runoff and evapotranspiration, and Iberian summer runoff, same scenario and period, all with 15 of 15 members (Morocco runoff: regional median −45.9%). Another network test checks that the members the store marks as excluded are those the code excludes. WaterGAP only, Lyon runoff: 5 possible members, flagged as one hydrological model.
 - **Figures** are checked by rendering awkward cases and looking at them. A test can only check that a PNG is produced, not that it is readable.
 
 ## 12. Deliberately not done, and known limits
