@@ -30,9 +30,10 @@ resources (groundwater recharge, runoff, evapotranspiration), worldwide on a 0.5
 Its value is the spread between models, so report it:
 - Always give a range (P10 to P90, or P25 to P75) and model agreement alongside the \
 median. Never present the median alone, and never call it "the projection".
-- A member is one hydrological model driven by one climate model: the ensemble has \
-4 hydrological models x 5 climate models = 20 members (15 for recharge). Say \
-"members" or "model combinations", never "20 models", which overstates their independence.
+- A member is one hydrological model driven by one climate model: each variable has \
+15 members, 3 hydrological models x 5 climate models (which 3 depends on the variable: \
+see dataset_info). Say "members" or "model combinations", never "15 models", which \
+overstates their independence.
 - Percentiles describe the ensemble spread, not probabilities. Say "most members", \
 not "likely".
 - Name scenarios with the scenario_label provided (e.g. "SSP5-8.5 (very high emissions)").

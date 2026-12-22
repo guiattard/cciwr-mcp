@@ -89,11 +89,12 @@ The assistant can still misreport a correct result. The planned behaviour test s
 
 | Fact | How it was checked | Consequence |
 |---|---|---|
-| `RC` is stored as a **fraction** (−0.2), although the attributes and README say "%". | `RC = FUTUR / HISTO − 1` holds to 6 × 10⁻⁸. | Changes are multiplied by 100 before reporting. |
+| `RC` is stored as a **fraction** (−0.2). | `RC = FUTUR / HISTO − 1` holds to 6 × 10⁻⁸. Since store v1.1 the group description also says "fraction". | Changes are multiplied by 100 before reporting. |
 | Ocean cells are **NaN for `yearly` but 0.0 for the four seasons**. | In a sample strip, the 29,565 cells that are NaN in `yearly` are all 0 in `JJA`, and no land cell is NaN in `JJA`. | Seasonal reads are masked with the member's yearly baseline (finite means land). Without this, the sea counted as "land with no water": it pulled regional baselines down, inflated the "too few members" area, appeared on maps, and an ocean point was not rejected. This should also be fixed in the published store. |
 | Latitude is **descending** (89.75 → −89.75). | Coordinate inspection. | Box selection uses `slice(north, south)`. Maps sort latitude before drawing. |
 | Seasonal values are **season totals** (mm per season). | The four seasons add up to the yearly value (Lyon runoff: 323 vs 322 mm/yr). | Units are reported as "mm per season", and seasonal masking uses a seasonal threshold. |
-| JULES-ES-VN6P3 provides **no recharge (`qr`)**. | Its `qr` values are all NaN (none of 10,000 cells sampled over Europe is finite). | `qr` has 15 possible members, not 20 (section 4.1). |
+| JULES-ES-VN6P3 provides **no recharge (`qr`)**. | Its `qr` values are all NaN (none of 10,000 cells sampled over Europe is finite). | `qr` has 15 possible members (section 4.1). |
+| CWatM **runoff (`qtot`) and evapotranspiration (`evap_total`) must not be used**. | [ISIMIP caveat #34](https://data.isimip.org/caveats/34/): the ISIMIP3b CWatM outputs are duplicated or rotated across climate forcings, status "do_not_use". From store v1.1 (2026-12-22) these members are NaN, and each variable's `excluded_members` attribute lists them. CWatM `qr` is unaffected. | `qtot` and `evap_total` have 15 possible members (section 4.1). They are excluded by rule in `dataset.GHMS_WITHOUT_VARIABLE`, not only because they are NaN, so results are the same on the v1.0 store. A network test compares the rule with the store's `excluded_members`, so a change at the source (for example if ISIMIP fixes CWatM) shows up. |
 
 `scripts/check_access.py` is the first of these checks, kept for reference.
 
@@ -112,9 +113,14 @@ The assistant can still misreport a correct result. The planned behaviour test s
 
 ### 4.1 What a member is
 
-**Decision.** A member is one hydrological model (GHM) driven by one climate model (GCM): 4 × 5 = 20 members per scenario, 15 for recharge.
+**Decision.** A member is one hydrological model (GHM) driven by one climate model (GCM). CCIWR has 4 GHMs and 5 GCMs, but each variable uses only 3 of the GHMs, so each has 3 × 5 = 15 possible members per scenario:
 
-**Why it matters.** Members share models, so they are not 20 independent estimates. The assistant is told to say "members" or "model combinations", never "20 models". This line was added after a test conversation in which the assistant wrote "20 models".
+| Variable | GHMs | Not used, and why |
+|---|---|---|
+| `qr` | CWatM, MIROC-INTEG-LAND, WaterGAP2-2e | JULES-ES-VN6P3: simulates no recharge |
+| `qtot`, `evap_total` | JULES-ES-VN6P3, MIROC-INTEG-LAND, WaterGAP2-2e | CWatM: ISIMIP caveat #34 (section 3.3) |
+
+**Why it matters.** Members share models, so they are not 15 independent estimates. The assistant is told to say "members" or "model combinations", never "15 models". This line was added after a test conversation in which the assistant wrote "20 models" (before 0.1.3, runoff and evapotranspiration counted 20 members).
 
 ### 4.2 Masking near-zero baselines
 
@@ -128,7 +134,7 @@ The assistant can still misreport a correct result. The planned behaviour test s
 
 ### 4.3 Minimum ensemble
 
-**Decision.** Percentiles are computed only when at least half of the possible members remain (rounded up: 10 of 20, 8 of 15) **and** they come from at least 2 hydrological models. Otherwise the result sets `insufficient_members: true`, gives a `reason`, and lists the individual member values instead of percentiles.
+**Decision.** Percentiles are computed only when at least half of the possible members remain (rounded up: 8 of 15) **and** they come from at least 2 hydrological models. Otherwise the result sets `insufficient_members: true`, gives a `reason`, and lists the individual member values instead of percentiles.
 
 **Why.**
 - *Half the members:* percentiles of a handful of values describe the handful, not the ensemble.
@@ -273,7 +279,7 @@ The server sends instructions that the client gives to the model. Each line resp
 | Instruction | Reason |
 |---|---|
 | Give a range and agreement with the median; never present the median alone or call it "the projection" | The guiding principle |
-| Say "members", never "20 models" | Observed: "20 models" overstates independence |
+| Say "members", never "15 models" | Observed: "20 models" (when there were 20 members) overstates independence |
 | Say "most members", not "likely" | Percentiles are not probabilities |
 | Use `scenario_label` | Observed: improvised scenario names |
 | Name seasons as `season_description` does | Observed: southern winter called summer |
@@ -294,7 +300,7 @@ In a test conversation, a question about the Rhône at Lyon checked the "runoff 
 
 Each result carries the caveats that apply to it:
 - the general ones (percentiles are not probabilities; climate impacts only, with human water use held at 2015 levels; 30-year means on 0.5° cells; the near-term window 2016-2045 includes recent years that are simulated, not observed),
-- the variable-specific ones (diffuse recharge only and no JULES for `qr`; runoff is not river discharge for `qtot`),
+- the variable-specific ones (diffuse recharge only and no JULES for `qr`; runoff is not river discharge for `qtot`; CWatM excluded for `qtot` and `evap_total`),
 - for regions, the region caveats.
 
 The instructions ask the assistant to mention the ones that matter for the question, rather than reciting all of them.
@@ -315,10 +321,10 @@ The instructions ask the assistant to mention the ones that matter for the quest
 
 ## 11. Testing
 
-- **Offline tests** (`uv run pytest`, about 100 tests, a few seconds) use small synthetic arrays with known answers. Examples: a regional change of totals versus an average of percentages, latitude weighting, opposite changes in one box, the masking and minimum-ensemble boundaries, JULES never counting for recharge, a change exactly at a threshold.
+- **Offline tests** (`uv run pytest`, about 105 tests, a few seconds) use small synthetic arrays with known answers. Examples: a regional change of totals versus an average of percentages, latitude weighting, opposite changes in one box, the masking and minimum-ensemble boundaries, JULES never counting for recharge, CWatM never counting for runoff or evapotranspiration, a change exactly at a threshold.
 - **A fake store** (`test_store.py`) has the real layout and the real seasonal-ocean quirk. It is used to test `store.py` itself: the land mask, single-combination reads, and the error classification.
 - **Server tests** connect an MCP client in-process and check what a client sees: schemas, instructions, text versus JSON versus image, error messages, file saving and its failure. One test launches the real stdio process, to check that nothing but MCP messages goes to stdout.
-- **Network tests** (`uv run pytest -m network`) read the real store, so that a change in the data or in a library shows up. Lyon recharge, SSP5-8.5, 2071-2100: median −29.8%, 15 of 15 members, robust decrease. Morocco runoff, same scenario and period: regional median −46.9%.
+- **Network tests** (`uv run pytest -m network`) read the real store, so that a change in the data or in a library shows up. Lyon recharge, SSP5-8.5, 2071-2100: median −29.8%, 15 of 15 members, robust decrease. Lyon runoff (yearly and JJA) and evapotranspiration, Morocco runoff and evapotranspiration, and Iberian summer runoff, same scenario and period, all with 15 of 15 members (Morocco runoff: regional median −45.9%). Another network test checks that the members the store marks as excluded are those the code excludes.
 - **Figures** are checked by rendering awkward cases and looking at them. A test can only check that a PNG is produced, not that it is readable.
 
 ## 12. Deliberately not done, and known limits

@@ -2,6 +2,19 @@
 
 All notable changes to cciwr-mcp are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [semantic versioning](https://semver.org/).
 
+## [0.1.3] - 2026-12-22
+
+Fix for the CCIWR store v1.1 (2026-12-22), in which CWatM runoff and evapotranspiration are withdrawn.
+
+### Fixed
+- CWatM no longer counts as a possible member of `qtot` and `evap_total`. ISIMIP flags its ISIMIP3b runoff and evapotranspiration outputs as not to be used ([caveat #34](https://data.isimip.org/caveats/34/)), and store v1.1 sets them to NaN. Version 0.1.2 still counted 20 possible members for these variables, so results showed "15/20 members", the minimum ensemble was 10 of 20 instead of 8 of 15, and too much land was reported as having too few members. The percentiles themselves were already computed from the right 15 members.
+- Every variable now has 15 possible members (3 hydrological models × 5 climate models). `dataset_info`, the server instructions and the README say so.
+- The exclusion is a rule in the code, not only NaN in the data, so 0.1.3 gives the same results on the earlier v1.0 store.
+
+### Added
+- A caveat on `qtot` and `evap_total` results stating that CWatM is excluded, with the ISIMIP reference.
+- A network test that compares the excluded models with the `excluded_members` attribute of the store, to flag any future change at the source; network tests for Lyon runoff and evapotranspiration and for regional runoff and evapotranspiration.
+
 ## [0.1.2] - 2026-12-21
 
 Metadata-only release: no change to the code or to the results.
@@ -31,6 +44,7 @@ First public release, under CC BY 4.0.
 - The ensemble rules of Döll et al. (2026): masking of near-zero baselines, minimum ensemble size, P10 to P90 ranges and 80% sign agreement.
 - Offline test suite on synthetic data, and network tests against the real store.
 
+[0.1.3]: https://pypi.org/project/cciwr-mcp/0.1.3/
 [0.1.2]: https://pypi.org/project/cciwr-mcp/0.1.2/
 [0.1.1]: https://pypi.org/project/cciwr-mcp/0.1.1/
 [0.1.0]: https://pypi.org/project/cciwr-mcp/0.1.0/

@@ -60,9 +60,9 @@ def test_insufficient_in_markdown():
     r = summarise_point(change, base, "qtot", "yearly", query=(23.0, 10.0))
     # The absolute baseline is still reported, to explain the exclusion.
     assert r["baseline"]["median"] == 2.0
-    assert r["baseline"]["n_below_threshold"] == 20
+    assert r["baseline"]["n_below_threshold"] == 15  # CWatM does not count for runoff
     md = to_markdown(r)
-    assert "20 below 5.0 mm/yr, excluded from relative changes" in md
+    assert "15 below 5.0 mm/yr, excluded from relative changes" in md
     assert "| n/a |" in md
     assert md.count("No valid members") == 1  # grouped, not repeated 9 times
 
@@ -75,10 +75,29 @@ def test_validation(args):
         validate(*args)
 
 
+def ssp585_2085(result: dict) -> dict:
+    return next(x for x in result["results"] if x["ssp"] == "ssp585" and x["horizon"] == 2085)
+
+
 @pytest.mark.network
 def test_lyon_recharge_real_data():
-    r = point_projection(45.75, 4.75, "qr")
-    row = next(x for x in r["results"] if x["ssp"] == "ssp585" and x["horizon"] == 2085)
+    row = ssp585_2085(point_projection(45.75, 4.75, "qr"))
     assert (row["n_valid"], row["n_possible"]) == (15, 15)
     assert row["change_percent"]["p50"] == pytest.approx(-29.8, abs=0.1)
     assert row["agreement"]["direction"] == "robust decrease"
+    assert "jules-es-vn6p3" not in row["members_per_ghm"]
+
+
+@pytest.mark.network
+@pytest.mark.parametrize(
+    "variable, season, p50",
+    [("qtot", "yearly", -28.7), ("qtot", "JJA", -45.9), ("evap_total", "yearly", -4.8)],
+)
+def test_lyon_runoff_and_evapotranspiration_real_data(variable, season, p50):
+    row = ssp585_2085(point_projection(45.75, 4.75, variable, season))
+    assert (row["n_valid"], row["n_possible"]) == (15, 15)
+    assert "cwatm" not in row["members_per_ghm"]
+    assert row["change_percent"]["p50"] == pytest.approx(p50, abs=0.1)
+    if (variable, season) == ("qtot", "yearly"):
+        assert row["change_percent"]["p10"] == pytest.approx(-52.0, abs=0.1)
+        assert row["change_percent"]["p90"] == pytest.approx(-2.7, abs=0.1)

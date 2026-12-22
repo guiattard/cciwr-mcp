@@ -27,7 +27,7 @@ The assistant picks the tool, gives coordinates, and reports the answer with its
 | `region_summary` | Change over a latitude/longitude box (up to 50° × 80°), for every scenario and period. The regional change is computed per member from area-weighted totals. Also the share of land area where members robustly agree on a decrease, on an increase, or on neither, and optionally the share where they go beyond a threshold such as −20%. |
 | `region_map` | A map of one scenario and period over a box: median change per cell, hatched where members disagree on the direction, grey where too few members remain. With a threshold, a second panel shows the share of members beyond it. Returns the PNG and the table. |
 
-Variables: `qr` (diffuse groundwater recharge, 15 members), `qtot` (total runoff, 20 members), `evap_total` (actual evapotranspiration, 20 members).
+Variables: `qr` (diffuse groundwater recharge), `qtot` (total runoff), `evap_total` (actual evapotranspiration). Each has 15 members: 3 hydrological models × 5 climate models. JULES-ES-VN6P3 provides no recharge, and CWatM runoff and evapotranspiration are excluded because ISIMIP flags them as not to be used ([caveat #34](https://data.isimip.org/caveats/34/)).
 Seasons: `yearly`, or calendar months `DJF`, `MAM`, `JJA`, `SON`.
 Periods: 2016-2045, 2041-2070 and 2071-2100, each compared with 1985-2014.
 

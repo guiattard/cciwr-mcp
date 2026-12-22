@@ -46,7 +46,7 @@ def test_sea_is_not_land_in_any_season(fake_zarr, season):
     with pytest.raises(QueryError, match="No land data"):
         point_projection(41.0, 1.6, "qtot", season)  # a sea cell
     result = point_projection(41.0, 0.6, "qtot", season)  # a land cell
-    assert result["results"][0]["n_valid"] == 20
+    assert result["results"][0]["n_valid"] == 15
 
 
 def test_seasonal_region_counts_the_same_land_as_yearly(fake_zarr):
@@ -85,6 +85,21 @@ def test_programming_errors_are_not_reported_as_store_failures(monkeypatch):
         store.read_point("qtot", "yearly", 45.0, 4.0)
     with pytest.raises(TypeError):
         store.read_region("qtot", "yearly", 40, 42, 0, 2)
+
+
+@pytest.mark.network
+@pytest.mark.parametrize("variable", list(ds.VARIABLES))
+def test_store_exclusions_match_ghms_without_variable(variable):
+    """The store lists the members it excludes (v1.1). If they change, for example
+    because ISIMIP fixes CWatM and the store restores it, GHMS_WITHOUT_VARIABLE
+    must change too: this test flags the drift."""
+    attrs = store.open_group("RC")[variable].attrs
+    excluded = [member.split("/") for member in attrs["excluded_members"]]
+    expected = ds.GHMS_WITHOUT_VARIABLE.get(variable, set())
+    assert {ghm for ghm, _ in excluded} == expected
+    # whole models are excluded, never single members
+    assert sorted(excluded) == sorted([ghm, gcm] for ghm in expected for gcm in ds.GCMS)
+    assert attrs["n_members"] == ds.n_possible(variable)
 
 
 def test_storage_options_build_a_client():

@@ -147,12 +147,36 @@ def test_map_renders(threshold, lat, lon):
     assert consensus_map_png(result, maps).startswith(PNG_MAGIC)
 
 
+MOROCCO = (27.5, 36.0, -13.5, -1.0)
+IBERIA = (36.0, 44.0, -10.0, 4.0)
+
+
 @pytest.mark.network
 def test_morocco_runoff_real_data():
     from cciwr_mcp.region import region_projection
 
-    result, _ = region_projection(27.5, 36.0, -13.5, -1.0, "qtot", combos=[("ssp585", 2085)])
-    regional = result["results"][0]["regional"]
-    assert regional["n_valid"] == 20
-    assert regional["change_percent"]["p50"] == pytest.approx(-46.9, abs=0.1)
+    result, _ = region_projection(*MOROCCO, "qtot", combos=[("ssp585", 2085)])
+    row = result["results"][0]
+    regional = row["regional"]
+    assert (regional["n_valid"], regional["n_possible"]) == (15, 15)
+    assert "cwatm" not in regional["members_per_ghm"]
+    assert regional["change_percent"]["p50"] == pytest.approx(-45.9, abs=0.1)
     assert regional["agreement"]["direction"] == "robust decrease"
+    assert row["area_share"]["insufficient_members"] == pytest.approx(0.104, abs=0.001)
+
+
+@pytest.mark.network
+@pytest.mark.parametrize(
+    "box, variable, season, p50, insufficient",
+    [(MOROCCO, "evap_total", "yearly", -24.7, 0.018), (IBERIA, "qtot", "JJA", -29.2, 0.123)],
+)
+def test_region_real_data(box, variable, season, p50, insufficient):
+    from cciwr_mcp.region import region_projection
+
+    result, _ = region_projection(*box, variable, season, combos=[("ssp585", 2085)])
+    row = result["results"][0]
+    regional = row["regional"]
+    assert (regional["n_valid"], regional["n_possible"]) == (15, 15)
+    assert "cwatm" not in regional["members_per_ghm"]
+    assert regional["change_percent"]["p50"] == pytest.approx(p50, abs=0.1)
+    assert row["area_share"]["insufficient_members"] == pytest.approx(insufficient, abs=0.001)

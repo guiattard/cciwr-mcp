@@ -45,7 +45,16 @@ VARIABLES = {
 }
 
 # Models that do not provide a variable at all: they are not "possible" members.
-GHMS_WITHOUT_VARIABLE = {"qr": {"jules-es-vn6p3"}}
+# JULES simulates no recharge. CWatM runoff and evapotranspiration are excluded per
+# ISIMIP caveat #34 (outputs duplicated or rotated across climate forcings, "do not
+# use"); they are NaN in the store from v1.1, and excluded by rule here so that
+# results do not depend on the store version. Every variable has 3 GHMs, 15 members.
+ISIMIP_CAVEAT_34 = "https://data.isimip.org/caveats/34/"
+GHMS_WITHOUT_VARIABLE = {
+    "qr": {"jules-es-vn6p3"},
+    "qtot": {"cwatm"},
+    "evap_total": {"cwatm"},
+}
 
 # Low-baseline mask (Döll et al., 2026): a member is excluded at a cell when its
 # 1985-2014 baseline is below this value, because a relative change of a
@@ -96,6 +105,12 @@ GENERAL_CAVEATS = (
     "simulated, not observed.",
 )
 
+CWATM_EXCLUDED = (
+    "CWatM is excluded for this variable: ISIMIP flags its ISIMIP3b runoff and "
+    f"evapotranspiration outputs as not to be used (caveat #34, {ISIMIP_CAVEAT_34}). "
+    "At most 15 members."
+)
+
 VARIABLE_CAVEATS = {
     "qr": (
         "Diffuse recharge only: focused recharge from rivers and lakes is not "
@@ -105,8 +120,9 @@ VARIABLE_CAVEATS = {
     "qtot": (
         "Runoff generated within the cell, not river discharge: a site on a "
         "large river depends on runoff from upstream, which is not routed here.",
+        CWATM_EXCLUDED,
     ),
-    "evap_total": (),
+    "evap_total": (CWATM_EXCLUDED,),
 }
 
 
@@ -156,7 +172,7 @@ def n_possible(variable: str) -> int:
 
 
 def min_members(variable: str) -> int:
-    """At least half of the possible members (rounded up): 8 of 15, 10 of 20."""
+    """At least half of the possible members (rounded up): 8 of 15."""
     return math.ceil(n_possible(variable) / 2)
 
 
@@ -171,10 +187,12 @@ def describe() -> dict:
             "from ISIMIP3b. Values are 30-year means compared with 1985-2014."
         ),
         "ensemble": (
-            "A member is one hydrological model driven by one climate model. "
-            f"{len(GHMS)} hydrological models x {len(GCMS)} climate models = "
-            f"{len(GHMS) * len(GCMS)} members per scenario (15 for qr). Members share "
-            "models, so they are not independent: 20 members are not 20 models."
+            "A member is one hydrological model driven by one climate model. Each "
+            f"variable has {n_possible('qr')} members per scenario: {len(possible_ghms('qr'))} of the "
+            f"{len(GHMS)} hydrological models x {len(GCMS)} climate models. Which ones depends on the "
+            "variable: JULES-ES-VN6P3 simulates no recharge (qr), and CWatM runoff and "
+            "evapotranspiration (qtot, evap_total) are excluded per ISIMIP caveat #34. "
+            "Members share models, so they are not independent: 15 members are not 15 models."
         ),
         "variables": {
             name: {

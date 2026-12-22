@@ -59,7 +59,8 @@ async def test_instructions_sent():
     async with Client(server) as client:
         text = client.instructions.lower()
     assert "never present the median alone" in text
-    assert "never \"20 models\"" in text
+    assert "never \"15 models\"" in text
+    assert "20 members" not in text
     assert "scenario_label" in text
 
 
@@ -67,8 +68,13 @@ async def test_dataset_info():
     async with Client(server) as client:
         r = await client.call_tool("dataset_info", {})
     assert not r.is_error
-    assert r.structured_content["variables"]["qr"]["max_members"] == 15
-    assert "20 members are not 20 models" in r.structured_content["ensemble"]
+    assert {v: info["max_members"] for v, info in r.structured_content["variables"].items()} == {
+        "qr": 15, "qtot": 15, "evap_total": 15,
+    }
+    ensemble = r.structured_content["ensemble"]
+    assert "15 members are not 15 models" in ensemble and "20" not in ensemble
+    assert "caveat #34" in ensemble
+    assert "caveat #34" in " ".join(r.structured_content["variables"]["qtot"]["caveats"])
     assert "Döll" in r.content[0].text
 
 
